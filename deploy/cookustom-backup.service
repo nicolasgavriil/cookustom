@@ -1,0 +1,9 @@
+[Unit]
+Description=Upload Cookustom PostgreSQL backup
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/cookustom-backup
+ExecStart=/opt/cookustom/deploy/backup.sh ${BACKUP_BUCKET}
