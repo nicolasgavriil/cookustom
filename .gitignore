@@ -75,3 +75,20 @@ docker-data/
 tmp/
 *.sqlite
 *.sqlite3
+
+# Database backups
+*.dump
+*.sql.gz
+*.backup
+
+# Private keys
+*.pem
+*.key
+
+# Infrastructure state, plans and local credentials
+.aws/
+.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars*
+crash.log
