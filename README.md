@@ -64,7 +64,7 @@ counts, and creating recipe variants without overwriting the original.
 | Backend | Python, FastAPI, Pydantic, SQLAlchemy, Alembic, PostgreSQL, asyncpg |
 | Frontend | React, TypeScript, Vite, React Router, TanStack Query, React Hook Form, Tailwind CSS |
 | Tooling | uv, pnpm, Ruff, pytest, Playwright, Docker Compose |
-| Deployment | Vercel frontend, Render backend, managed PostgreSQL |
+| Deployment | Vercel frontend, AWS EC2 with Caddy, FastAPI and PostgreSQL, S3 backups |
 
 ## Local Development
 
