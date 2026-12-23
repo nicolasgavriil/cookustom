@@ -1,0 +1,154 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Cookustom deployment access and EC2 identity. No compute or storage.
+Parameters:
+  UserName:
+    Type: String
+    Description: Existing IAM user name including any path, without a leading slash
+    AllowedPattern: '[a-zA-Z0-9_+=,.@/-]+'
+Resources:
+  Host:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: AgentAndBackup
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:UpdateInstanceInformation
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenDataChannel
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: eu-west-1
+              - Effect: Allow
+                Action: [s3:PutObject, s3:AbortMultipartUpload]
+                Resource: !Sub arn:aws:s3:::cookustom-backups-${AWS::AccountId}/postgres/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: CookustomHost
+      Roles: [!Ref Host]
+  Deploy:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: CookustomDeploy
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:user/${UserName}
+            Action: sts:AssumeRole
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: 'true'
+      Policies:
+        - PolicyName: Terraform
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt Host.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: ec2.amazonaws.com
+              - Effect: Allow
+                Action: iam:GetInstanceProfile
+                Resource: !GetAtt Profile.Arn
+              - Effect: Allow
+                Action: [budgets:ViewBudget, budgets:ModifyBudget, budgets:TagResource, budgets:UntagResource, budgets:ListTagsForResource]
+                Resource: !Sub arn:aws:budgets::${AWS::AccountId}:budget/Cookustom-account-*
+              - Effect: Allow
+                Action:
+                  - s3:CreateBucket
+                  - s3:ListBucket
+                  - s3:GetBucket*
+                  - s3:GetLifecycleConfiguration
+                  - s3:GetEncryptionConfiguration
+                  - s3:GetReplicationConfiguration
+                  - s3:GetAccelerateConfiguration
+                  - s3:PutBucketTagging
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:PutLifecycleConfiguration
+                  - s3:ListTagsForResource
+                  - s3:TagResource
+                  - s3:UntagResource
+                Resource: !Sub arn:aws:s3:::cookustom-backups-${AWS::AccountId}
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: eu-west-1
+              - Effect: Allow
+                Action:
+                  - ec2:Describe*
+                  - ec2:CreateVpc
+                  - ec2:ModifyVpcAttribute
+                  - ec2:CreateSubnet
+                  - ec2:CreateInternetGateway
+                  - ec2:AttachInternetGateway
+                  - ec2:CreateRouteTable
+                  - ec2:CreateRoute
+                  - ec2:AssociateRouteTable
+                  - ec2:CreateSecurityGroup
+                  - ec2:AuthorizeSecurityGroupIngress
+                  - ec2:AuthorizeSecurityGroupEgress
+                  - ec2:RevokeSecurityGroupEgress
+                  - ec2:AllocateAddress
+                  - ec2:AssociateAddress
+                  - ec2:RunInstances
+                  - ec2:ModifyInstanceCreditSpecification
+                  - ssm:DescribeInstanceInformation
+                  - ssm:GetCommandInvocation
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: eu-west-1
+              - Effect: Allow
+                Action: ec2:CreateTags
+                Resource: arn:aws:ec2:eu-west-1:*:*
+                Condition:
+                  StringEquals:
+                    ec2:CreateAction: [RunInstances, CreateVpc, CreateSubnet, CreateInternetGateway, CreateRouteTable, CreateSecurityGroup, AllocateAddress]
+              - Effect: Deny
+                Action: ec2:RunInstances
+                Resource: arn:aws:ec2:eu-west-1:*:instance/*
+                Condition:
+                  StringNotEquals:
+                    ec2:InstanceType: t4g.small
+              - Effect: Deny
+                Action: ec2:RunInstances
+                Resource: arn:aws:ec2:eu-west-1:*:volume/*
+                Condition:
+                  NumericGreaterThan:
+                    ec2:VolumeSize: 20
+              - Effect: Deny
+                Action: ec2:RunInstances
+                Resource: arn:aws:ec2:eu-west-1:*:volume/*
+                Condition:
+                  StringNotEquals:
+                    ec2:VolumeType: gp3
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource: arn:aws:ssm:eu-west-1::document/AWS-RunShellScript
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource: !Sub arn:aws:ec2:eu-west-1:${AWS::AccountId}:instance/*
+                Condition:
+                  StringEquals:
+                    ssm:resourceTag/Project: Cookustom
