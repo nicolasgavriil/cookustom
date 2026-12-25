@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches:
@@ -11,7 +12,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend:
@@ -210,3 +211,57 @@ jobs:
             frontend/test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  deploy:
+    name: Release backend
+    needs: e2e
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && vars.AWS_DEPLOY_MODE == 'automatic') ||
+       (github.event_name == 'workflow_dispatch' &&
+        (vars.AWS_DEPLOY_MODE == 'manual' || vars.AWS_DEPLOY_MODE == 'automatic')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+    steps:
+      - name: Assume the release role
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_RELEASE_ROLE_ARN }}
+          role-session-name: cookustom-${{ github.run_id }}
+          aws-region: eu-west-1
+          mask-aws-account-id: true
+
+      - name: Release tested commit and wait for Systems Manager
+        env:
+          INSTANCE_ID: ${{ secrets.AWS_INSTANCE_ID }}
+          MODE: ${{ github.event_name == 'workflow_dispatch' && 'manual' || 'automatic' }}
+        shell: bash
+        run: |
+          command_id=$(aws ssm send-command --instance-ids "${INSTANCE_ID:?}" \
+            --document-name Cookustom-Release --timeout-seconds 120 \
+            --parameters "Commit=$GITHUB_SHA,Mode=$MODE" \
+            --query Command.CommandId --output text)
+          echo "SSM command $command_id"
+          for attempt in {1..150}; do
+            if status=$(aws ssm get-command-invocation --instance-id "$INSTANCE_ID" \
+              --command-id "$command_id" --query Status --output text 2>&1); then
+              case "$status" in
+                Success) exit 0 ;;
+                Pending|InProgress|Delayed) ;;
+                *) echo "::error::Release ended with $status. Check the SSM command." ; exit 1 ;;
+              esac
+            elif [[ "$status" != *InvocationDoesNotExist* || "$attempt" -gt 6 ]]; then
+              echo "::error::Unable to read SSM command status"
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "::error::Timed out waiting for SSM. Check the command before retrying."
+          exit 1
+
+      - name: Check public API
+        run: |
+          curl --fail --silent --show-error --retry 3 --max-time 10 https://api.cookustom.com/health |
+            jq -e '.status == "ok"'
