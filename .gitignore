@@ -58,6 +58,7 @@ yarn-error.log*
 pnpm-debug.log*
 
 # Local project guidance
+/docs/
 AGENTS.md
 PROJECT_BRIEF.md
 
