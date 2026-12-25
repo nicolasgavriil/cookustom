@@ -1,0 +1,211 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Allow Cookustom main to release the backend through Systems Manager in Ireland.
+Parameters:
+  InstanceId:
+    Type: AWS::EC2::Instance::Id
+  ExistingGitHubProvider:
+    Type: String
+    AllowedValues: ['yes', 'no']
+    Default: 'no'
+    Description: Use yes if this account already has the GitHub Actions OIDC provider.
+Conditions:
+  CreateProvider: !Equals [!Ref ExistingGitHubProvider, 'no']
+Resources:
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  Release:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: Cookustom-Release
+      DocumentType: Command
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: '2.2'
+        description: Release only the current public main commit.
+        parameters:
+          Commit:
+            type: String
+            allowedPattern: '^[0-9a-f]{40}$'
+          Mode:
+            type: String
+            allowedValues: [automatic, manual]
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: '1200'
+              runCommand:
+                - |
+                  set -eu
+                  cd /opt/cookustom
+                  exec 9>.release.lock
+                  flock -n 9 || { echo 'Another release is running' >&2; exit 1; }
+                  if [ -e .release-pending ]; then
+                    echo 'Unresolved release. Verify the database and API on the host before clearing .release-pending.' >&2
+                    exit 1
+                  fi
+                  umask 077
+                  stage=$(mktemp -d .release.XXXXXXXX)
+                  trap 'rm -rf "$stage"' EXIT
+                  repo=nicolasgavriil/cookustom
+                  sha='{{ Commit }}'
+                  curl -fsS --max-time 30 "https://api.github.com/repos/$repo/commits/main" -o "$stage/main.json"
+                  head=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$stage/main.json")
+                  [ "$head" = "$sha" ] || { echo 'Refusing stale main commit' >&2; exit 1; }
+                  curl -fsS --retry 2 --max-time 90 "https://codeload.github.com/$repo/tar.gz/$sha" -o "$stage/source.tar.gz"
+                  # Preserve Git file modes for Docker's unprivileged API user.
+                  tar -xzf "$stage/source.tar.gz" -C "$stage" --same-permissions --strip-components=1 --wildcards \
+                    '*/backend/app' '*/backend/alembic' '*/backend/alembic.ini' '*/backend/Dockerfile' \
+                    '*/backend/.dockerignore' '*/backend/pyproject.toml' '*/backend/uv.lock'
+                  # Only the administrator-managed SSM document supplies host commands.
+                  bash -s -- "$stage" '{{ Mode }}' "$sha" <<'RELEASE'
+                  set -euo pipefail
+                  stage=$(realpath "$1")
+                  mode=$2
+                  commit=$3
+                  [[ $mode == automatic || $mode == manual ]]
+                  [[ $commit =~ ^[0-9a-f]{40}$ ]]
+                  [[ $stage == "$PWD"/.release.* && -d backend && -d $stage/backend ]]
+                  cd deploy
+                  docker compose config --quiet
+                  container=$(docker compose ps -q api)
+                  details=$(docker inspect "${container:?Expected a running API}" | python3 -c '
+                  import json, sys
+                  container, = json.load(sys.stdin)
+                  if container["State"]["Health"]["Status"] != "healthy":
+                      sys.exit("Refusing to replace an unhealthy API. Check the running release.")
+                  print(container["Image"], container["Config"]["Image"])
+                  ')
+                  read -r old_image image <<< "$details"
+                  [[ $image == cookustom-api || $image == cookustom-api:latest ]] || {
+                      echo 'Unexpected Compose image name' >&2
+                      exit 1
+                  }
+
+                  # Compare with the last successful release, even if CI skipped an intervening push.
+                  if [[ $mode == automatic && -f ../.released-image && $(<../.released-image) == "$old_image" ]]; then
+                      if diff -qr ../backend "$stage/backend" >/dev/null; then
+                          echo 'Backend unchanged'
+                          exit 0
+                      else
+                          [[ $? == 1 ]] || exit 1
+                      fi
+                  fi
+
+                  activate() {
+                      docker compose up -d --no-deps --no-build --pull never --force-recreate \
+                          --wait --wait-timeout 100 api &&
+                      curl -fsS --retry 3 --max-time 10 --resolve api.cookustom.com:443:127.0.0.1 \
+                          https://api.cookustom.com/health |
+                          python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("status") != "ok")'
+                  }
+
+                  docker build --quiet --label cookustom.release=true --label "org.opencontainers.image.revision=$commit" \
+                      --tag cookustom-api:candidate "$stage/backend"
+                  docker image tag "$old_image" cookustom-api:previous
+                  migration_started=false
+                  replacing=false
+                  recover() {
+                      local result=$?
+                      if (( result == 0 )); then return; fi
+                      if [[ $migration_started == true ]]; then
+                          echo 'Migration attempted. Verify schema and API before manual recovery.' >&2
+                          exit "$result"
+                      fi
+                      docker image tag "$old_image" "$image" || exit 1
+                      if [[ $replacing == true ]]; then
+                          echo 'Health check failed. Restoring previous API.' >&2
+                          if ! activate; then
+                              echo 'Rollback failed. Check API immediately.' >&2
+                              exit 1
+                          fi
+                      fi
+                      rm ../.release-pending
+                      exit "$result"
+                  }
+                  # A crash or failed migration must block even a manual retry.
+                  printf 'commit=%s\nprevious=%s\n' "$commit" "$old_image" > ../.release-pending
+                  trap recover EXIT
+                  docker image tag cookustom-api:candidate "$image"
+
+                  alembic() {
+                      docker compose run --rm -T --no-deps --pull never api alembic "$@" </dev/null
+                  }
+                  current=$(alembic current)
+                  heads=$(alembic heads)
+                  [[ -n $heads && $heads != *$'\n'* ]] || {
+                      echo 'Expected one Alembic head' >&2
+                      exit 1
+                  }
+                  if [[ $current != "$heads" ]]; then
+                      systemctl start cookustom-backup.service
+                      migration_started=true
+                      alembic upgrade head
+                  fi
+                  alembic current --check-heads
+                  replacing=true
+                  activate
+                  replacing=false
+                  trap - EXIT
+
+                  # Keep the source used by future Compose builds in sync with the running image.
+                  mv ../backend "$stage/previous-backend"
+                  if ! mv "$stage/backend" ../backend; then
+                      mv "$stage/previous-backend" ../backend
+                      exit 1
+                  fi
+                  docker image inspect "$image" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["Id"])' > ../.released-image
+                  rm ../.release-pending
+                  docker image prune --force --filter label=cookustom.release=true
+                  echo "Released $commit"
+                  RELEASE
+
+  GitHubReleaseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateProvider
+                - !Ref GitHubProvider
+                - !Sub arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:repository_id: '1254473876'
+                token.actions.githubusercontent.com:repository_owner_id: '219146079'
+                token.actions.githubusercontent.com:sub:
+                  - repo:nicolasgavriil/cookustom:ref:refs/heads/main
+                  - repo:nicolasgavriil@219146079/cookustom@1254473876:ref:refs/heads/main
+      Policies:
+        - PolicyName: ReleaseBackend
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource: !Sub arn:aws:ssm:eu-west-1:${AWS::AccountId}:document/${Release}
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource: !Sub arn:aws:ec2:eu-west-1:${AWS::AccountId}:instance/${InstanceId}
+                Condition:
+                  StringEquals:
+                    ssm:resourceTag/Project: Cookustom
+              - Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: eu-west-1
+Outputs:
+  RoleArn:
+    Value: !GetAtt GitHubReleaseRole.Arn
