@@ -76,7 +76,7 @@ export const IngredientsPage = () => {
         <EmptyState
           icon={<Carrot className="size-6" aria-hidden="true" />}
           title="No ingredients yet"
-          description="Add ingredients with calories per gram, milliliter, or piece."
+          description="Save ingredients with calories per unit for use in your recipes."
           action={
             <ButtonLink
               icon={<Plus className="size-4" aria-hidden="true" />}

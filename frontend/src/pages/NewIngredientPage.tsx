@@ -37,7 +37,7 @@ export const NewIngredientPage = () => {
         <PageHeader
           eyebrow="Ingredients"
           title="Add ingredient"
-          description="Add a reusable ingredient with calories per gram, milliliter, or piece."
+          description="Choose a unit and enter the calories from the label."
           icon={<Carrot className="size-6" aria-hidden="true" />}
         />
       </div>

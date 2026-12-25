@@ -27,8 +27,7 @@ counts, and creating recipe variants without overwriting the original.
 
 - Register and log in with JWT-based authentication
 - Explore an isolated, populated demo without creating an account
-- Manage a personal ingredient library with calories per gram, milliliter, or
-  piece
+- Save ingredients and their calories per unit in a personal library
 - Create recipes from saved ingredients
 - Edit, delete, and view recipes
 - Scale recipe servings on the recipe detail page

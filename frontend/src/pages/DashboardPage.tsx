@@ -83,8 +83,7 @@ export const DashboardPage = () => {
             Ingredient library
           </h2>
           <p className="mt-2 text-sm leading-6 text-stone-600">
-            Reuse ingredients across recipes with calories per gram,
-            milliliter, or piece.
+            Save calories per unit once and reuse ingredients across recipes.
           </p>
         </Link>
       </div>
