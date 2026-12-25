@@ -26,7 +26,7 @@ class Ingredient(Base):
     __tablename__ = "ingredients"
     __table_args__ = (
         CheckConstraint(
-            "unit in ('g', 'ml', 'piece')",
+            "unit in ('g', 'ml', 'piece', 'tbsp', 'tsp')",
             name="ck_ingredients_unit",
         ),
         UniqueConstraint("user_id", "name", name="uq_ingredients_user_id_name"),

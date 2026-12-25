@@ -44,6 +44,34 @@ def assert_decimal_equal(value: str, expected: str) -> None:
     assert Decimal(value) == Decimal(expected)
 
 
+@pytest.mark.parametrize(
+    ("unit", "calories_per_unit", "quantity", "expected_calories"),
+    [("tbsp", "120", "0.5", "60"), ("tsp", "40", "0.25", "10")],
+)
+def test_recipe_preserves_fractional_spoon_measurements(
+    client: TestClient,
+    unit: str,
+    calories_per_unit: str,
+    quantity: str,
+    expected_calories: str,
+) -> None:
+    register_user(client)
+    token = login_user(client)
+    oil = create_ingredient(client, token, "Olive oil", unit, calories_per_unit)
+    payload = recipe_payload(oil["id"])
+    payload["ingredients"][0]["quantity"] = quantity
+
+    response = client.post("/recipes", headers=auth_headers(token), json=payload)
+
+    assert response.status_code == 201
+    recipe = response.json()
+    ingredient = recipe["ingredients"][0]
+    assert ingredient["unit"] == unit
+    assert_decimal_equal(ingredient["quantity"], quantity)
+    assert_decimal_equal(ingredient["calories"], expected_calories)
+    assert_decimal_equal(recipe["total_calories"], expected_calories)
+
+
 def test_create_recipe_creates_recipe_with_calorie_summary(
     client: TestClient,
 ) -> None:
