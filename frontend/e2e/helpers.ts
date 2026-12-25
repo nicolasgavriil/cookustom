@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
+import type { IngredientUnit } from '../src/api/types'
 
 type TestUser = {
   email: string
@@ -33,7 +34,7 @@ export const createIngredient = async (
   }: {
     name: string
     caloriesPerUnit: string
-    unit?: 'g' | 'ml' | 'piece'
+    unit?: IngredientUnit
   },
 ) => {
   await page.goto('/ingredients/new')

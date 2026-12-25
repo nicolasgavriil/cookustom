@@ -20,12 +20,14 @@ type IngredientFormProps = {
   onSubmit: (values: IngredientFormValues) => void
 }
 
-const unitOptions: IngredientUnit[] = ['g', 'ml', 'piece']
+const unitOptions: IngredientUnit[] = ['g', 'ml', 'piece', 'tbsp', 'tsp']
 const decimalPattern = /^\d+(\.\d{1,4})?$/
 const unitNames: Record<IngredientUnit, string> = {
   g: 'gram',
   ml: 'milliliter',
   piece: 'piece',
+  tbsp: 'tablespoon',
+  tsp: 'teaspoon',
 }
 
 export const IngredientForm = ({

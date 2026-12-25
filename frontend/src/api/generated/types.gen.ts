@@ -29,7 +29,7 @@ export type IngredientCreateRequest = {
     /**
      * Unit
      */
-    unit: 'g' | 'ml' | 'piece';
+    unit: 'g' | 'ml' | 'piece' | 'tbsp' | 'tsp';
 };
 
 /**
@@ -55,7 +55,7 @@ export type IngredientResponse = {
     /**
      * Unit
      */
-    unit: 'g' | 'ml' | 'piece';
+    unit: 'g' | 'ml' | 'piece' | 'tbsp' | 'tsp';
     /**
      * User Id
      */
@@ -77,7 +77,7 @@ export type IngredientUpdateRequest = {
     /**
      * Unit
      */
-    unit: 'g' | 'ml' | 'piece';
+    unit: 'g' | 'ml' | 'piece' | 'tbsp' | 'tsp';
 };
 
 /**
@@ -161,7 +161,7 @@ export type RecipeIngredientResponse = {
     /**
      * Unit
      */
-    unit: 'g' | 'ml' | 'piece';
+    unit: 'g' | 'ml' | 'piece' | 'tbsp' | 'tsp';
 };
 
 /**

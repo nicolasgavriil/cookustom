@@ -129,7 +129,12 @@ test('validates label inputs and supports fractional quantities and zero calorie
 
   await quantity.fill('2.5')
   await calories.fill('10')
-  await page.getByLabel('Unit', { exact: true }).selectOption('ml')
+  const unit = page.getByLabel('Unit', { exact: true })
+  await unit.selectOption('tbsp')
+  await expect(page.getByRole('status')).toHaveText('4 kcal per tablespoon')
+  await unit.selectOption('tsp')
+  await expect(page.getByRole('status')).toHaveText('4 kcal per teaspoon')
+  await unit.selectOption('ml')
   await expect(page.getByRole('status')).toHaveText('4 kcal per milliliter')
   await calories.fill('0')
   await expect(page.getByRole('status')).toHaveText('0 kcal per milliliter')
